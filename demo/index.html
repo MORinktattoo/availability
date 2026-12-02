@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mor Ink Availability Demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #191815; color: #faf6ec; font: 1rem/1.55 system-ui, sans-serif; }
+  main { max-width: 42rem; margin: 4rem auto; padding: 0 1rem; }
+  h1, h2 { line-height: 1.15; }
+  section { background: #26231e; border: 1px solid #66563e; padding: 1.25rem; margin: 1rem 0; border-radius: .75rem; }
+  label { display: block; margin-top: .75rem; }
+  select, input, button { font: inherit; padding: .5rem .75rem; border: 1px solid #bfa56a; border-radius: .35rem; }
+  select, input { width: 100%; margin-top: .25rem; background: #191815; color: inherit; }
+  button { background: #edd499; color: #211b11; cursor: pointer; margin-top: 1rem; }
+  button:disabled { opacity: .6; cursor: default; }
+  :focus-visible { outline: 3px solid white; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mor Ink Availability</h1>
+  <p>Try opening a sample walk-in slot and see what a customer could see. This demo uses fictional availability and runs entirely in your browser.</p>
+  <section>
+    <h2>Staff controls</h2>
+    <form id="slot-form">
+      <label for="service">Service</label>
+      <select id="service">
+        <option>Small tattoo</option>
+        <option>Piercing</option>
+        <option>Consultation</option>
+      </select>
+      <label for="time">Today’s start time</label>
+      <input id="time" type="time" value="15:00" required>
+      <button id="open-slot">Open sample slot</button>
+      <button id="close-slot" type="button" disabled>Close sample slot</button>
+    </form>
+  </section>
+  <section>
+    <h2>Customer preview</h2>
+    <p id="preview" role="status">No walk-in slot is open.</p>
+  </section>
+</main>
+<script>
+  const form = document.querySelector('#slot-form');
+  const service = document.querySelector('#service');
+  const time = document.querySelector('#time');
+  const openSlot = document.querySelector('#open-slot');
+  const closeSlot = document.querySelector('#close-slot');
+  const preview = document.querySelector('#preview');
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const [hours, minutes] = time.value.split(':').map(Number);
+    const displayTime = new Intl.DateTimeFormat('en-CA', {
+      timeStyle: 'short',
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(2000, 0, 1, hours, minutes)));
+    preview.textContent = `${service.value} walk-in available today at ${displayTime}.`;
+    openSlot.textContent = 'Update sample slot';
+    closeSlot.disabled = false;
+  });
+
+  closeSlot.addEventListener('click', () => {
+    preview.textContent = 'No walk-in slot is open.';
+    openSlot.textContent = 'Open sample slot';
+    closeSlot.disabled = true;
+    openSlot.focus();
+  });
+</script>
+</body>
+</html>
