@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-5thDsjZrdx28vlPmgVeHly2E3W3fOVwBnUc98tJOAJQ='; script-src 'sha256-Sr7AaytyOQX8hCCubQQ7c/7MOxq75hfLTTzaIefTISw='">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mor Ink Availability Demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #191815; color: #faf6ec; font: 1rem/1.55 system-ui, sans-serif; }
+  main { max-width: 42rem; margin: 4rem auto; padding: 0 1rem; }
+  h1, h2 { line-height: 1.15; }
+  section { background: #26231e; border: 1px solid #66563e; padding: 1.25rem; margin: 1rem 0; border-radius: .75rem; }
+  label { display: block; margin-top: .75rem; }
+  select, input, textarea, button { font: inherit; padding: .5rem .75rem; border: 1px solid #bfa56a; border-radius: .35rem; }
+  select, input, textarea { width: 100%; margin-top: .25rem; background: #191815; color: inherit; }
+  button { background: #edd499; color: #211b11; cursor: pointer; margin-top: 1rem; }
+  button:disabled { opacity: .6; cursor: default; }
+  a { color: #edd499; }
+  textarea { min-height: 6rem; resize: vertical; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid white; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mor Ink Availability</h1>
+  <p>Try filling a same-day opening using the booking system a shop already has. This browser-only demo uses fictional data and a simulated clock.</p>
+  <section>
+    <h2>Staff controls</h2>
+    <p id="clock">Demo time: 1:00 p.m.</p>
+    <form id="slot-form">
+      <label for="service">Service</label>
+      <select id="service">
+        <option>Small tattoo</option>
+        <option>Piercing</option>
+        <option>Consultation</option>
+      </select>
+      <label for="time">Today’s start time</label>
+      <input id="time" type="time" value="15:00" required>
+      <label for="expiry">Stop advertising at</label>
+      <input id="expiry" type="time" value="14:30" required>
+      <p id="error" role="alert" hidden></p>
+      <button id="open-slot">Open sample slot</button>
+      <button id="close-slot" type="button" disabled>Close sample slot</button>
+    </form>
+    <button id="filled" type="button" disabled>Mark filled</button>
+    <button id="advance" type="button" disabled>Advance clock to expiry</button>
+    <div id="share" hidden>
+      <label for="message">Message to share</label>
+      <textarea id="message" readonly></textarea>
+      <button id="copy" type="button">Copy message</button>
+      <p id="copy-status" role="status"></p>
+    </div>
+  </section>
+  <section>
+    <h2>Customer preview</h2>
+    <p id="preview" role="status">No walk-in slot is open.</p>
+    <a id="book" href="#booking-preview" hidden>See sample booking handoff</a>
+    <div id="booking-preview" tabindex="-1" hidden>
+      <h3>Booking handoff</h3>
+      <p>The customer would continue to the shop’s existing scheduler here. This sample accepts no bookings.</p>
+    </div>
+  </section>
+</main>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const form = byId('slot-form');
+  const service = byId('service');
+  const time = byId('time');
+  const expiry = byId('expiry');
+  const openSlot = byId('open-slot');
+  const closeSlot = byId('close-slot');
+  const filled = byId('filled');
+  const advance = byId('advance');
+  const preview = byId('preview');
+  const share = byId('share');
+  const message = byId('message');
+  const copyStatus = byId('copy-status');
+  const book = byId('book');
+  const bookingPreview = byId('booking-preview');
+  const error = byId('error');
+  let now = 13 * 60;
+  let slot = null;
+
+  function minutes(value) {
+    const [hours, mins] = value.split(':').map(Number);
+    return hours * 60 + mins;
+  }
+
+  function displayTime(value) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeStyle: 'short',
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(2000, 0, 1, 0, value)));
+  }
+
+  function render(emptyMessage = 'No walk-in slot is open.') {
+    const active = slot !== null;
+    openSlot.textContent = active ? 'Update sample slot' : 'Open sample slot';
+    closeSlot.disabled = filled.disabled = advance.disabled = !active;
+    share.hidden = book.hidden = !active;
+    bookingPreview.hidden = true;
+    copyStatus.textContent = '';
+    byId('clock').textContent = 'Demo time: ' + displayTime(now);
+    preview.textContent = active
+      ? slot.service + ' walk-in available today at ' + displayTime(slot.start) +
+        '. Booking link available until ' + displayTime(slot.expires) + '.'
+      : emptyMessage;
+    message.value = active ? preview.textContent + ' Book through our usual booking page.' : '';
+  }
+
+  function finish(text) {
+    slot = null;
+    error.hidden = true;
+    render(text);
+    openSlot.focus();
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const start = minutes(time.value);
+    const expires = minutes(expiry.value);
+    if (expires <= now || expires > start) {
+      error.textContent = 'Choose a cutoff after the demo time and at or before the appointment.';
+      error.hidden = false;
+      expiry.focus();
+      return;
+    }
+    error.hidden = true;
+    slot = { service: service.value, start, expires };
+    render();
+  });
+
+  closeSlot.addEventListener('click', () => finish('No walk-in slot is open.'));
+  filled.addEventListener('click', () => finish('The walk-in slot has been filled.'));
+  advance.addEventListener('click', () => {
+    now = slot.expires;
+    finish('The walk-in opening expired.');
+  });
+
+  book.addEventListener('click', (event) => {
+    event.preventDefault();
+    bookingPreview.hidden = false;
+    bookingPreview.focus();
+  });
+
+  byId('copy').addEventListener('click', async () => {
+    const text = message.value;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (message.value === text) copyStatus.textContent = 'Message copied.';
+    } catch {
+      if (message.value !== text) return;
+      message.focus();
+      message.select();
+      copyStatus.textContent = 'Message selected. Use your device’s Copy command.';
+    }
+  });
+</script>
+</body>
+</html>
