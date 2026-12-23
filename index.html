@@ -1082,7 +1082,7 @@ function b64url(s) { return (typeof Buffer !== 'undefined' ? Buffer.from(s).toSt
 function unb64url(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return typeof Buffer !== 'undefined' ? Buffer.from(s, 'base64').toString() : decodeURIComponent(escape(atob(s))); }
 
 </script>
-<script>var APP_VERSION='0.3.19', APP_BUILT='2026-11-15 21:20 UTC';</script>
+<script>var APP_VERSION='0.3.20', APP_BUILT='2026-12-22';</script>
 <script>
 (function(){
 'use strict';
@@ -1213,7 +1213,7 @@ var S = { week:null, offline:false, loadedAt:null, sheet:null, artist: store('ar
 function call(action, payload){
   return api(action, payload).then(function(r){ S.offline=false; return r; }, function(e){
     if (e && e.message==='signin') throw e;
-    if (!e.status) { S.offline = true; render(); toast('No connection. Nothing was changed.'); } else toast(e.message);
+    if (!e.status) { S.offline = true; render(); toast('No connection. Check the current status before retrying.'); } else toast(e.message);
     throw e;
   });
 }
@@ -1229,7 +1229,21 @@ function dayOf(date){ return S.week.days.find(function(d){return d.date===date})
 function tShort(h){ return hourLabel(h).replace(' AM','a').replace(' PM','p'); }
 function clockTime(iso){ return new Date(iso).toLocaleTimeString('en-CA',{timeZone:TZ,hour:'numeric',minute:'2-digit'}).replace('a.m.','AM').replace('p.m.','PM').replace(':00 ',' '); }
 function hm(min){ var h=Math.floor(min/60), m=min%60; return h+(m?':'+(m<10?'0':'')+m:'')+' h'; }
+// Legacy MacBook queue states are returned on each window by the current Wix backend.
+function freshaBotStatus(w, nowMs){
+  var f=w.fresha||{}, b=f.bot;
+  if (f.state!=='waiting' && f.state!=='close_needed') return null;
+  if (!b) return {tone:'work', icon:'dot', title:'Manual Fresha step needed', detail:'No automatic job was reported for this window. Check the actual Fresha calendar before making or confirming the change.'};
+  var time=b.state==='working'?b.claimedAt:b.queuedAt;
+  var age=nowMs-Date.parse(time||'');
+  if (b.state==='queued') return {tone:age>=600000?'bad':'work',icon:age>=600000?'alert':'clock',title:age>=600000?'MacBook job still queued':'Waiting for the MacBook',detail:age>=600000?'The job has waited at least 10 minutes. Check that the MacBook is awake, the worker is running, and Wix is reachable.':'The worker has not picked up this job yet. Check again shortly.'};
+  if (b.state==='working') return {tone:age>=600000?'bad':'work',icon:age>=600000?'alert':'clock',title:age>=600000?'MacBook job may be stalled':'MacBook is working',detail:age>=600000?'The worker has not reported a result for at least 10 minutes. Check its log and the Fresha calendar before retrying.':'The worker has claimed this job. Wait for it to report the result.'};
+  if (b.state==='failed') return {tone:'bad',icon:'alert',title:'Automatic Fresha change failed',detail:b.error?String(b.error).slice(0,160):'The worker reported a failure. Check Fresha before making a manual change.'};
+  if (b.state==='cancelled') return {tone:'bad',icon:'alert',title:'Automatic Fresha job cancelled',detail:'The worker did not complete this request. Check Fresha before confirming anything.'};
+  return {tone:'work',icon:'alert',title:'Fresha result not confirmed',detail:'The reported job state does not confirm this window. Refresh and check Fresha directly.'};
+}
 function freshaLight(w){
+  var bot=freshaBotStatus(w,Date.now()); if(bot) return [bot.tone,'Fresha: '+bot.title];
   var m = { waiting:['work','Fresha: finish opening'], applied:['ok','Fresha: open (you confirmed)'], close_needed:['work','Fresha: block the rest'], closed:['ok','Fresha: closed (you confirmed)'], self_closed:['ok','Fresha: should be closed'], not_opened:['','Fresha: never opened'], not_needed:['ok','Fresha: not needed'] };
   return m[w.fresha.state]||['','Fresha: unknown'];
 }
@@ -1468,10 +1482,17 @@ function openWindowSheet(id, keep, given){
   h += step(w.protection.verified?'ok':'work', w.protection.verified?'check':'alert', 'Schedule checked', w.protection.verified?'No tattoo or other booking in this window.':'The calendar couldn’t be read. You confirmed Fresha was clear.');
   var fs=w.fresha.state, endTxt = w.end===BUSINESS.close ? 'Your Fresha shop hours end at '+hourLabel(w.end)+', so online booking should stop then.' : 'The block you set from '+hourLabel(w.end)+' should stop new bookings then.';
   var freshaBtns = '<div class="row"><a class="btn" href="'+FRESHA_CAL+'" target="_blank" rel="noopener">Open Fresha</a><button class="btn gold" type="button" data-act="confirmFresha">Done in Fresha</button></div>';
-  if (fs==='waiting') h += step('work','dot','Open it in Fresha','The MacBook bot handles supported windows automatically. If this window is still waiting, check the bot status or follow these manual steps, then confirm below.','<ol>'+w.fresha.steps.map(function(s){return '<li>'+s+'</li>'}).join('')+'</ol>'+freshaBtns);
-  else if (fs==='applied') h += step('ok','check','Open in Fresha (you confirmed)','Confirmed at '+clockTime(w.fresha.confirmedAt)+'. '+endTxt+' The app can’t see Fresha to check.');
-  else if (fs==='close_needed') h += step('work','dot','Block the rest in Fresha','New bookings stop once this block is in. Booked clients keep their appointments.','<ol>'+w.fresha.closeSteps.map(function(s){return '<li>'+s+'</li>'}).join('')+'</ol>'+freshaBtns);
-  else if (fs==='closed') h += step('ok','check','Closed in Fresha (you confirmed)','Confirmed at '+clockTime(w.fresha.closedConfirmedAt)+'.');
+  if (fs==='waiting' || fs==='close_needed') {
+    var bs=freshaBotStatus(w,Date.now()), pending=w.fresha.bot && ['queued','working'].indexOf(w.fresha.bot.state)>=0;
+    var steps=(fs==='waiting'?w.fresha.steps:w.fresha.closeSteps)||[];
+    var refresh='<div class="row"><button class="btn outline" type="button" id="checkFreshaStatus">Check status now</button></div>';
+    var updated='<div class="empty">'+(S.offline?'Offline · last known status':'Last checked '+(S.loadedAt?clockTime(S.loadedAt):'just now'))+'</div>';
+    var manual='<ol>'+steps.map(function(s){return '<li>'+s+'</li>'}).join('')+'</ol>'+freshaBtns;
+    if(pending) manual='<details><summary>Manual fallback</summary><p>Do not edit Fresha at the same time as the worker. Check the worker has stopped and independently verify the exact window in Fresha before confirming.</p>'+manual+'</details>';
+    h += step(bs.tone,bs.icon,bs.title,esc(bs.detail),updated+refresh+manual);
+  }
+  else if (fs==='applied') h += step('ok','check',w.fresha.by==='shop computer'?'Open in Fresha (worker reported success)':'Open in Fresha (you confirmed)','Confirmed at '+clockTime(w.fresha.confirmedAt)+'. '+endTxt+' Check Fresha if in doubt.');
+  else if (fs==='closed') h += step('ok','check',w.fresha.by==='shop computer'?'Closed in Fresha (worker reported success)':'Closed in Fresha (you confirmed)','Confirmed at '+clockTime(w.fresha.closedConfirmedAt)+'.');
   else if (fs==='self_closed') h += step('ok','check','Should be closed in Fresha','The window ended at '+hourLabel(w.end)+'. The app can’t check Fresha, so glance at the calendar if in doubt.');
   else if (fs==='not_needed') h += step('ok','check','Nothing to do in Fresha','Walk-ins only. Add each walk-in to Fresha when they arrive.');
   else h += step('idle','dot','Fresha','Never opened in Fresha, so nothing to close.');
@@ -1482,7 +1503,7 @@ function openWindowSheet(id, keep, given){
   var manualReason=w.google.error||'Automatic posting isn’t on';
   var integration=S.week.integrations && S.week.integrations.google;
   if(integration && !integration.ready && manualReason==='Waiting for Google API approval') manualReason=integration.reason||manualReason;
-  var G = { waiting_fresha:['idle','dot','Google post','Goes up after you tap Done in Fresha, so Google never advertises times that aren’t bookable.'],
+  var G = { waiting_fresha:['idle','dot','Google post','Waits for the worker to report success or for you to independently check and confirm the Fresha change.'],
     publishing:['work spin','spin','Sending to Google…',''],
     processing:['work','clock','Google is processing the post','Google accepted it but hasn’t shown it yet. The app checks again every hour and when you open it. It isn’t live until this says so.','<div class="row"><button class="btn" type="button" data-act="retry">Check now</button></div>'],
     published:['ok','check','Live on Google','Google reported it live at '+(w.google.publishedAt?clockTime(w.google.publishedAt):'—')+'. The app removes it after '+hourLabel(w.end)+', '+CLOSE_LAG_TEXT+'.','<details><summary>Post text and photos</summary><div class="post">'+esc(w.google.text||'')+'</div>'+postPhotos(w.google.media,w.artist,false)+'</details>'],
@@ -1503,6 +1524,7 @@ function openWindowSheet(id, keep, given){
   showSheet(h, {type:'window', id:w.id}); $('sheet').scrollTop = top;
   each($('sheetIn'),'[data-act]',function(b){ b.onclick=function(){ act(b.dataset.act, w, b); }; });
   each($('sheetIn'),'[data-photo]',function(b){ b.onclick=function(){ downloadPostPhoto(b); }; });
+  var check=$('checkFreshaStatus'); if(check) check.onclick=function(){check.disabled=true; check.textContent='Checking…'; load().finally(function(){if(check.isConnected){check.disabled=false;check.textContent='Check status now';}});};
   var cb=$('closeBtn'); if(cb) cb.onclick=function(){
     if(!cb.classList.contains('armed')){ cb.classList.add('armed'); cb.textContent='Tap again to confirm'; setTimeout(function(){ if(cb.isConnected){ cb.classList.remove('armed'); cb.textContent=cb.dataset.label; } }, 4000); return; }
     cb.disabled=true; cb.textContent='Closing…';
@@ -1614,7 +1636,7 @@ function artistForm(a){
 function showLogin(){
   closeSheet();
   $('app').innerHTML='<form class="login" id="loginForm"><div class="brand">MOR INK</div><div class="rule"></div><div class="sub">Availability</div><label for="username">Name</label><input id="username" type="text" autocomplete="username" placeholder="Your name" required><label for="pc">Passcode</label><input id="pc" type="password" autocomplete="current-password" placeholder="Passcode" required><button class="btn gold full" type="submit">Sign in</button><div class="empty" id="loginMsg">Use your own account. First-use passcodes must be changed.</div></form>';
-  $('loginForm').onsubmit=function(e){ e.preventDefault(); var un=$('username').value, pw=$('pc').value; api('login',{username:un,passcode:pw}).then(function(r){ store('token',r.token); store('user',r.user); if(!r.changeRequired && !r.bootstrapCodes) saveCredential(un,pw,r.user&&r.user.name); if(r.bootstrapCodes) showBootstrapCodes(r.bootstrapCodes,function(){if(r.changeRequired)showChangePasscode(r.user);else load();}); else if(r.changeRequired) showChangePasscode(r.user); else load(); }).catch(function(err){ $('loginMsg').textContent=err.message||'Couldn’t sign in.'; }); };
+  $('loginForm').onsubmit=function(e){ e.preventDefault(); var un=$('username').value, pw=$('pc').value; api('login',{username:un,passcode:pw}).then(function(r){ store('token',r.token); store('user',r.user); if(!r.changeRequired && !r.bootstrapCodes) saveCredential(un,pw,r.user&&r.user.name); if(r.bootstrapCodes) showBootstrapCodes(r.bootstrapCodes,function(){if(r.changeRequired)showChangePasscode(r.user);else load();}); else if(r.changeRequired) showChangePasscode(r.user); else load(); }).catch(function(err){ $('loginMsg').textContent=!err.status?'Could not reach the website. Check your connection and try again.':(err.message||'Couldn’t sign in.'); }); };
 }
 function showChangePasscode(user){
   closeSheet();
